@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Fruit Survivor - الرعب</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+    <style>
+        body { margin: 0; background: #111; overflow: hidden; font-family: 'Segoe UI', sans-serif; touch-action: none; user-select: none; }
+        
+        #gameCanvas { display: block; width: 100%; height: 100vh; background-image: radial-gradient(circle, #222 1px, transparent 1px); background-size: 30px 30px; }
+        
+        /* واجهة المستخدم */
+        #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        
+        #score-counter {
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            color: #2ed573; font-size: 35px; font-weight: bold; text-shadow: 0 0 15px #2ed573;
+            background: rgba(0,0,0,0.7); padding: 5px 25px; border-radius: 30px; border: 2px solid #2ed573;
+        }
+
+        #danger-bar {
+            position: absolute; top: 80px; left: 50%; transform: translateX(-50%);
+            width: 200px; height: 6px; background: #333; border-radius: 5px; overflow: hidden; border: 1px solid #555;
+        }
+        #danger-fill { width: 0%; height: 100%; background: linear-gradient(90deg, #ff4757, #ff6b81); transition: width 0.5s; box-shadow: 0 0 10px #ff4757; }
+
+        /* الشاشات */
+        .overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 100; display: flex; flex-direction: column; justify-content: center; align-items: center; pointer-events: auto; }
+        .modal { background: #1e272e; border: 2px solid #ff4757; padding: 25px; border-radius: 20px; text-align: center; width: 85%; max-width: 380px; box-shadow: 0 0 50px rgba(255, 71, 87, 0.2); position: relative; }
+        
+        h1 { margin: 0 0 10px; color: #2ed573; font-size: 30px; text-transform: uppercase; letter-spacing: 1px; }
+        
+        .btn { background: #ff4757; color: white; border: none; padding: 12px 30px; font-size: 18px; border-radius: 50px; cursor: pointer; width: 100%; font-weight: bold; margin-bottom: 10px; box-shadow: 0 4px 0 #bf3643; transition: transform 0.1s; }
+        .btn:active { transform: translateY(4px); box-shadow: none; }
+        .btn-green { background: #2ed573; box-shadow: 0 4px 0 #26af61; }
+        .btn-blue { background: #3498db; box-shadow: 0 4px 0 #2980b9; font-size: 16px; margin-top: 5px; }
+
+        .hidden { display: none !important; }
+        
+        /* مؤشر الهدف */
+        #target-indicator {
+            position: absolute; width: 30px; height: 30px; border: 2px solid rgba(255,255,255,0.2); border-radius: 50%; 
+            transform: translate(-50%, -50%); pointer-events: none; transition: 0.05s;
+        }
+
+        /* الصندوق الذهبي */
+        .gold-reward {
+            background: linear-gradient(45deg, #f1c40f, #e67e22);
+            color: #000; padding: 10px; border-radius: 10px; margin-bottom: 15px; font-weight: bold; font-size: 13px;
+            border: 2px solid #fff; box-shadow: 0 0 20px rgba(241, 196, 15, 0.4); animation: pulse 2s infinite;
+        }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.03); } 100% { transform: scale(1); } }
+
+        /* شاشة العد التنازلي */
+        #countdown-screen { background: rgba(0,0,0,0.8); z-index: 200; pointer-events: none; }
+        #countdown-number { font-size: 100px; color: #fff; font-weight: bold; text-shadow: 0 0 30px #ff4757; animation: pop 0.5s infinite alternate; }
+        @keyframes pop { from { transform: scale(1); } to { transform: scale(1.2); } }
+
+        /* قائمة المتصدرين */
+        #leaderboardList { max-height: 200px; overflow-y: auto; text-align: right; margin: 15px 0; background: rgba(0,0,0,0.3); padding: 10px; border-radius: 10px; border: 1px solid #333; }
+        .score-row { border-bottom: 1px solid #444; padding: 8px; display: flex; justify-content: space-between; color: #ccc; font-size: 14px; }
+        .rank-1 { color: #f1c40f; font-weight: bold; font-size: 16px; }
+        .rank-2 { color: #bdc3c7; font-weight: bold; }
+        .rank-3 { color: #cd7f32; font-weight: bold; }
+
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+<div id="target-indicator"></div>
+
+<div id="ui">
+    <div id="score-counter">0</div>
+    <div id="danger-bar"><div id="danger-fill"></div></div>
+</div>
+
+<div id="countdown-screen" class="overlay hidden">
+    <div id="countdown-number">3</div>
+    <p style="color:#fff; font-size:18px; margin-top:20px;">استعد للهروب...</p>
+</div>
+
+<div id="startScreen" class="overlay">
+    <div class="modal">
+        <h1>🍉 الهروب الكبير</h1>
+        
+        <div class="gold-reward">
+            🏆 تحدي الـ 1000 نقطة:<br>
+            الوصول لهذا الرقم يمنحك فرصة<br>لتصميم لعبة خاصة باسمك!
+        </div>
+
+        <input type="text" id="playerName" placeholder="اكتب اسمك..." style="width:80%; padding:12px; margin-bottom:10px; text-align:center; border-radius:10px; border:none; outline:none; font-weight:bold;">
+        
+        <button class="btn btn-green" onclick="startGame()">🚀 ابدأ اللعب</button>
+        <button class="btn btn-blue" onclick="showLeaderboard()">🏆 لوحة الأبطال</button>
+    </div>
+</div>
+
+<div id="leaderboardScreen" class="overlay hidden">
+    <div class="modal">
+        <h2 style="color:#f1c40f; margin-top:0;">🌍 أبطال الهروب</h2>
+        <div id="leaderboardList">جاري التحميل...</div>
+        <button class="btn" style="padding:10px; background:#555; box-shadow:none;" onclick="closeLeaderboard()">إغلاق</button>
+    </div>
+</div>
+
+<div id="gameOverScreen" class="overlay hidden">
+    <div class="modal">
+        <h1 style="color:#ff4757">💀 انتهت اللعبة</h1>
+        <h2 style="color:white; font-size:45px; margin:5px 0;"><span id="finalScore">0</span></h2>
+        
+        <p id="motivationalText" style="color:#f1c40f; font-size:13px; display:none; margin-bottom:15px;">
+            كنت قريباً جداً! حاول مرة أخرى.
+        </p>
+        
+        <button class="btn" onclick="watchAd('revive')">📺 إنعاش (3s حماية)</button>
+        <button class="btn btn-green" onclick="location.reload()">🔄 إعادة المحاولة</button>
+    </div>
+</div>
+
+<script>
+    // --- إعدادات اللعبة ---
+    const CONFIG = {
+        adLink: "https://www.effectivegatecpm.com/ds5b1ig56y?key=6d60022bb2a064effe20218e201d09d2",
+        targetScore: 1000
+    };
+
+    // --- Firebase ---
+    const firebaseConfig = {
+        apiKey: "AIzaSyDb6CwBM702UQDRLe-RbNWI-fGJAhTKmog", 
+        authDomain: "fruitgameiraq.firebaseapp.com",
+        databaseURL: "https://fruitgameiraq-default-rtdb.firebaseio.com",
+        projectId: "fruitgameiraq",
+        storageBucket: "fruitgameiraq.appspot.com",
+        messagingSenderId: "410988152007", 
+        appId: "1:410988152007:web:33f528f03e76833cf22ae2"
+    };
+    try { firebase.initializeApp(firebaseConfig); var db = firebase.database(); } catch(e){}
+
+    // --- المحرك ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    let width, height;
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // متغيرات اللعبة
+    let gameState = 'start';
+    let score = 0;
+    let frames = 0;
+    let playerName = "";
+    let knives = [];
+
+    // اللاعب
+    const player = {
+        x: width/2, y: height/2, radius: 20,
+        vx: 0, vy: 0, speed: 1.3, friction: 0.90, emoji: "🍉"
+    };
+
+    // التحكم
+    let targetX = width/2, targetY = height/2;
+    const indicator = document.getElementById('target-indicator');
+
+    function handleInput(x, y) {
+        targetX = x; targetY = y;
+        indicator.style.left = x + 'px'; indicator.style.top = y + 'px';
+        indicator.style.opacity = 0.5;
+    }
+    window.addEventListener('mousemove', e => handleInput(e.clientX, e.clientY));
+    window.addEventListener('touchmove', e => { e.preventDefault(); handleInput(e.touches[0].clientX, e.touches[0].clientY); }, {passive: false});
+
+    // --- نظام الصوت الديناميكي (دقات القلب) 💓 ---
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+    let nextHeartbeatTime = 0;
+    let minBeatInterval = 0.3; // سريع جداً (عند الخطر)
+    let maxBeatInterval = 1.2; // بطيء (عند الأمان)
+
+    function initAudio() {
+        if (!audioCtx) audioCtx = new AudioContext();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function playHeartbeatSound(intensity) {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        
+        // صوت منخفض وعميق (Bass Kick)
+        osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+        
+        // شدة الصوت تعتمد على القرب
+        gain.gain.setValueAtTime(intensity, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.15);
+    }
+
+    function updateHeartbeat() {
+        if (gameState !== 'playing' || !audioCtx) return;
+
+        // حساب المسافة لأقرب سكين
+        let nearestDist = 10000;
+        knives.forEach(k => {
+            let d = Math.hypot(player.x - k.x, player.y - k.y);
+            if (d < nearestDist) nearestDist = d;
+        });
+
+        // تحويل المسافة إلى سرعة دقات
+        // إذا المسافة < 100 (خطر جداً) -> الفاصل الزمني 0.3 ثانية
+        // إذا المسافة > 600 (آمن) -> الفاصل الزمني 1.2 ثانية
+        let dangerFactor = Math.max(0, Math.min(1, (600 - nearestDist) / 500));
+        let interval = maxBeatInterval - (dangerFactor * (maxBeatInterval - minBeatInterval));
+        
+        if (audioCtx.currentTime >= nextHeartbeatTime) {
+            playHeartbeatSound(0.5 + (dangerFactor * 0.5)); // الصوت يعلو مع الخطر
+            nextHeartbeatTime = audioCtx.currentTime + interval;
+        }
+    }
+
+    // --- منطق اللعبة ---
+    function loop() {
+        if(gameState === 'playing') {
+            update();
+            draw();
+            updateHeartbeat(); // تحديث الصوت
+            requestAnimationFrame(loop);
+        }
+    }
+
+    function startGame() {
+        const name = document.getElementById('playerName').value;
+        if(!name) return alert("الرجاء كتابة اسمك!");
+        playerName = name;
+        
+        document.getElementById('startScreen').classList.add('hidden');
+        initAudio(); // تفعيل الصوت
+        gameState = 'playing';
+        loop();
+    }
+
+    function startCountdown() {
+        document.getElementById('gameOverScreen').classList.add('hidden');
+        const countScreen = document.getElementById('countdown-screen');
+        const countNum = document.getElementById('countdown-number');
+        countScreen.classList.remove('hidden');
+        
+        // إبعاد السكاكين القريبة
+        knives = knives.filter(k => Math.hypot(player.x - k.x, player.y - k.y) > 400);
+
+        let count = 3;
+        countNum.innerText = count;
+
+        let timer = setInterval(() => {
+            count--;
+            if(count > 0) {
+                countNum.innerText = count;
+            } else {
+                clearInterval(timer);
+                countScreen.classList.add('hidden');
+                gameState = 'playing';
+                loop();
+            }
+        }, 1000);
+    }
+
+    function update() {
+        frames++;
+        
+        // النقاط
+        if(frames % 10 === 0) {
+            score++;
+            document.getElementById('score-counter').innerText = score;
+            let dangerPercent = Math.min(100, (score / CONFIG.targetScore) * 100);
+            document.getElementById('danger-fill').style.width = dangerPercent + "%";
+        }
+
+        // حركة اللاعب
+        let dx = targetX - player.x;
+        let dy = targetY - player.y;
+        let dist = Math.sqrt(dx*dx + dy*dy);
+        
+        if(dist > 5) {
+            let angle = Math.atan2(dy, dx);
+            player.vx += Math.cos(angle) * player.speed;
+            player.vy += Math.sin(angle) * player.speed;
+        }
+
+        player.vx *= player.friction;
+        player.vy *= player.friction;
+        player.x += player.vx;
+        player.y += player.vy;
+
+        if(player.x < player.radius) player.x = player.radius;
+        if(player.x > width - player.radius) player.x = width - player.radius;
+        if(player.y < player.radius) player.y = player.radius;
+        if(player.y > height - player.radius) player.y = height - player.radius;
+
+        // السكاكين
+        let spawnRate = Math.max(8, 60 - (score / 5));
+        if(frames % Math.floor(spawnRate) === 0) spawnKnife();
+
+        for (let i = knives.length - 1; i >= 0; i--) {
+            let k = knives[i];
+            
+            // الذكاء الاصطناعي للسكاكين
+            let homingFactor = Math.min(0.06, score * 0.0001); 
+            let angleToPlayer = Math.atan2(player.y - k.y, player.x - k.x);
+            
+            k.vx += Math.cos(angleToPlayer) * homingFactor;
+            k.vy += Math.sin(angleToPlayer) * homingFactor;
+            
+            let maxSpeed = 3 + (score / 100);
+            let currentSpeed = Math.sqrt(k.vx*k.vx + k.vy*k.vy);
+            if(currentSpeed > maxSpeed) {
+                k.vx = (k.vx / currentSpeed) * maxSpeed;
+                k.vy = (k.vy / currentSpeed) * maxSpeed;
+            }
+
+            k.x += k.vx; k.y += k.vy; k.rotation += 0.2;
+
+            if(k.x < -100 || k.x > width + 100 || k.y < -100 || k.y > height + 100) {
+                if(Math.hypot(player.x - k.x, player.y - k.y) > 1200) knives.splice(i, 1);
+            }
+
+            // تصادم
+            if(Math.hypot(player.x - k.x, player.y - k.y) < player.radius + 15) {
+                die();
+            }
+        }
+    }
+
+    function spawnKnife() {
+        let x, y;
+        if(Math.random() > 0.5) {
+            x = Math.random() > 0.5 ? -50 : width + 50;
+            y = Math.random() * height;
+        } else {
+            x = Math.random() * width;
+            y = Math.random() > 0.5 ? -50 : height + 50;
+        }
+        let angle = Math.atan2(player.y - y, player.x - x);
+        let speed = 2 + Math.random(); 
+        knives.push({ x: x, y: y, vx: Math.cos(angle)*speed, vy: Math.sin(angle)*speed, rotation: 0 });
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, width, height);
+
+        // اللاعب
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.rotate(player.vx * 0.1);
+        ctx.font = "40px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(player.emoji, 0, 0);
+        ctx.shadowBlur = 20; ctx.shadowColor = 'rgba(0,0,0,0.5)';
+        ctx.restore();
+
+        // السكاكين
+        ctx.font = "30px Arial";
+        knives.forEach(k => {
+            ctx.save();
+            ctx.translate(k.x, k.y);
+            ctx.rotate(Math.atan2(k.vy, k.vx) + k.rotation);
+            ctx.fillText("🔪", 0, 0);
+            ctx.restore();
+        });
+    }
+
+    function die() {
+        gameState = 'gameover';
+        if(db && score > 50) {
+            db.ref('survivor_scores').push({ name: playerName, score: score, timestamp: Date.now() });
+        }
+        document.getElementById('finalScore').innerText = score;
+        document.getElementById('motivationalText').style.display = score > 500 ? "block" : "none";
+        document.getElementById('gameOverScreen').classList.remove('hidden');
+    }
+
+    function watchAd(type) {
+        window.open(CONFIG.adLink, '_blank');
+        setTimeout(() => { startCountdown(); }, 1000); 
+    }
+
+    // --- لوحة الأبطال ---
+    function showLeaderboard() {
+        document.getElementById('leaderboardScreen').classList.remove('hidden');
+        const list = document.getElementById('leaderboardList');
+        if(!db) return list.innerHTML = "جاري الاتصال...";
+        
+        db.ref('survivor_scores').orderByChild('score').limitToLast(10).once('value', snap => {
+            list.innerHTML = "";
+            let data = [];
+            snap.forEach(c => data.push(c.val()));
+            data.reverse(); // الأعلى أولاً
+            
+            if(data.length === 0) { list.innerHTML = "لا توجد نتائج بعد"; return; }
+            
+            data.forEach((p, i) => {
+                let rankClass = i===0 ? 'rank-1' : (i===1 ? 'rank-2' : (i===2 ? 'rank-3' : ''));
+                let icon = i===0 ? '👑' : (i===1 ? '🥈' : (i===2 ? '🥉' : `#${i+1}`));
+                list.innerHTML += `
+                    <div class="score-row ${rankClass}">
+                        <span>${icon} ${p.name}</span>
+                        <span>${p.score}</span>
+                    </div>`;
+            });
+        });
+    }
+
+    function closeLeaderboard() {
+        document.getElementById('leaderboardScreen').classList.add('hidden');
+    }
+
+</script>
+</body>
+</html>
